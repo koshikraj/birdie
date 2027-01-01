@@ -25,19 +25,23 @@ type ThreadSummary struct {
 	Participants []string
 	Count        int
 	Last         Tracked
+	// Unread counts messages to the reader that the reader hasn't got yet.
+	Unread int
 	// Problem is set when a message in it is retrying or failed.
 	Problem bool
 }
 
-// RecentThreads returns up to limit threads, the most recently active first.
-func (s *SQLite) RecentThreads(ctx context.Context, limit int) ([]ThreadSummary, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT t.thread_id, t.n, t.problem, t.senders, t.recipients, `+msgCols+`, `+trackCols+`
+// RecentThreads returns up to limit threads, the most recently active first,
+// with how many messages in each are unread by the agent called reader.
+func (s *SQLite) RecentThreads(ctx context.Context, reader string, limit int) ([]ThreadSummary, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT t.thread_id, t.n, t.unread, t.problem, t.senders, t.recipients, `+msgCols+`, `+trackCols+`
 		FROM (SELECT thread_id, COUNT(*) AS n, MAX(seq) AS last,
+				SUM(recipient = ? AND status IN ('queued', 'claimed')) AS unread,
 				MAX(status = 'failed' OR (status = 'queued' AND last_error != '')) AS problem,
 				GROUP_CONCAT(DISTINCT sender) AS senders, GROUP_CONCAT(DISTINCT recipient) AS recipients
 			FROM messages GROUP BY thread_id ORDER BY last DESC LIMIT ?) t
 		JOIN messages m ON m.seq = t.last
-		ORDER BY t.last DESC`, limit)
+		ORDER BY t.last DESC`, reader, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -50,7 +54,7 @@ func (s *SQLite) RecentThreads(ctx context.Context, limit int) ([]ThreadSummary,
 		var meta string
 		var created, delivered, errorAt, next int64
 		m := &ts.Last.Message
-		if err := rows.Scan(&ts.ID, &ts.Count, &problem, &senders, &recipients,
+		if err := rows.Scan(&ts.ID, &ts.Count, &ts.Unread, &problem, &senders, &recipients,
 			&m.ID, &m.ThreadID, &m.InReplyTo, &m.From, &m.To, &m.FromSession, &m.ToSession, &m.Content, &meta, &m.Status, &m.Attempts, &created,
 			&delivered, &ts.Last.TakenBy, &ts.Last.Error, &errorAt, &next); err != nil {
 			return nil, err

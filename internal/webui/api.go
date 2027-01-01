@@ -215,7 +215,7 @@ func (s *server) recent(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) threads(w http.ResponseWriter, r *http.Request) {
-	list, err := s.Store.RecentThreads(r.Context(), limit(r, 30, 200))
+	list, err := s.Store.RecentThreads(r.Context(), Me, limit(r, 30, 200))
 	if err != nil {
 		s.internal(w, err)
 		return
@@ -235,7 +235,7 @@ func (s *server) threads(w http.ResponseWriter, r *http.Request) {
 		last := l.track(t.Last)
 		out[i] = map[string]any{
 			"id": t.ID, "title": titles[t.ID], "participants": t.Participants, "count": t.Count, "last_at": t.Last.CreatedAt,
-			"last_from": last.FromLabel, "last_text": t.Last.Content, "status": t.Last.Status, "problem": t.Problem,
+			"last_from": last.FromLabel, "last_to": last.ToLabel, "last_text": t.Last.Content, "status": t.Last.Status, "problem": t.Problem, "unread": t.Unread,
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"threads": out})
