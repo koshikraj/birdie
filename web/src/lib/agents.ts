@@ -166,3 +166,13 @@ export function agentsOf(o: Overview | undefined): Agent[] {
 export function findAgent(o: Overview | undefined, name: string): Agent | undefined {
   return o?.agents.find((a) => a.name === name);
 }
+
+/** The agents in a thread, each once, in the order they joined. */
+export function agentsIn(names: string[]): string[] {
+  const out: string[] = [];
+  for (const n of names) {
+    const a = agentOf(n);
+    if (!out.includes(a)) out.push(a);
+  }
+  return out;
+}

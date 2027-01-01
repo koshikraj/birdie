@@ -1,69 +1,29 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { api } from '../api/client';
-import { keys, useOverview, useTools } from '../api/hooks';
-import type { Agent, Overview, Tool } from '../api/types';
-import { AgentTile } from '../components/AgentTile';
-import { LoopBird } from '../components/LoopBird';
+import { useMemo, useState } from 'react';
+import { useOverview } from '../api/hooks';
+import type { Agent } from '../api/types';
 import { SessionStateMark } from '../components/bits';
-import { Birds, Button, InstallCommand, Letter, TextField } from '../ds';
-import {
-  agentOf,
-  agentsOf,
-  defaultSession,
-  deliveryLabel,
-  findAgent,
-  homePath,
-  identity,
-  liveSessions,
-  peersOf,
-  labelOf,
-  sessionAddress,
-  sessionWho,
-  who,
-} from '../lib/agents';
+import { LoopBird } from '../components/LoopBird';
+import { Signal } from '../components/Signal';
+import { Button, InstallCommand } from '../ds';
+import { agentsOf, homePath, identity, labelOf, liveSessions, peersOf } from '../lib/agents';
+import { openPanel } from '../lib/panel';
+import { readinessOf, type Readiness } from '../lib/readiness';
 import { href } from '../lib/router';
 import { errorText } from '../lib/status';
 import { ago, ms, span, until, useNow } from '../lib/time';
-import { Signal } from '../components/Signal';
-import { focusReplyIn } from '../lib/compose';
-import { Select } from '../components/Select';
 
-export function AgentsPage({ section, to: pickTo }: { section?: 'send' | 'add'; to?: string }) {
+/** Agents by how soon they get a message, soonest first. */
+const GROUPS: { id: Readiness; title: string; sub: string }[] = [
+  { id: 'ready', title: 'Ready now', sub: 'A session is running, so they get a message right away.' },
+  { id: 'starts', title: 'No session needed', sub: 'birdie reaches them whenever you write.' },
+  { id: 'closed', title: 'No session open', sub: 'birdie keeps their messages until one opens.' },
+];
+
+export function AgentsPage() {
   const overview = useOverview();
   const o = overview.data;
   const now = useNow();
-  const [to, setTo] = useState('');
-  const [picked, setPicked] = useState('');
-  const [showStopped, setShowStopped] = useState(false);
-  const textRef = useRef<HTMLTextAreaElement>(null);
-
-  useEffect(() => {
-    if (!section) return;
-    const el = document.getElementById(section);
-    el?.scrollIntoView({ block: 'start' });
-    if (section === 'send') document.getElementById('send-to')?.focus({ preventScroll: true });
-  }, [section, !!o]);
-
-  // Opened from an agent in the live scene: pick it to message, and show its card.
-  useEffect(() => {
-    if (!pickTo || !o) return;
-    setTo(pickTo);
-    setPicked(pickTo);
-    const card = document.getElementById(cardId(pickTo));
-    card?.scrollIntoView({ block: 'center' });
-    textRef.current?.focus({ preventScroll: true });
-  }, [pickTo, !!o]);
-
-  const pick = (name: string) => {
-    setTo(name);
-    setPicked(name);
-    document.getElementById('send')?.scrollIntoView({ block: 'start' });
-    textRef.current?.focus({ preventScroll: true });
-  };
-
   const agents = agentsOf(o);
-  const stopped = agents.reduce((n, a) => n + a.sessions.filter((s) => !s.live).length, 0);
   const peers = useMemo(() => peersOf(o?.pairs ?? []), [o]);
 
   return (
@@ -71,162 +31,93 @@ export function AgentsPage({ section, to: pickTo }: { section?: 'send' | 'add'; 
       <div className="page-head-row">
         <div className="page-head">
           <h1 className="page-title">Agents</h1>
-          <p className="page-lede">Everyone birdie can reach on this machine, and what each of their sessions is doing.</p>
+          <p className="page-lede">Everyone birdie can reach on this machine, and how soon they get a message.</p>
         </div>
         <div className="actions">
-          <Button kind="secondary" href={href.send}>Send a message</Button>
-          <Button kind="primary" href={href.add}>Add an agent</Button>
+          <Button kind="secondary" onClick={() => openPanel({ kind: 'add' })}>Add an agent</Button>
         </div>
       </div>
 
-      <div className="row-wrap row-wrap-top">
-        <div className="agents-list">
-          {!o && (overview.isError ? <p className="panel">{String(overview.error.message)}</p> : <div className="panel"><Signal label="Loading agents" /></div>)}
-          {o && !agents.length && (
-            <div className="panel">
-              <h2 className="panel-title">No agents yet</h2>
-              <p className="agent-card-desc">Run this in a terminal to connect the agents on this machine:</p>
-              <InstallCommand command="birdie onboard" />
-            </div>
-          )}
-          {agents.map((a) => (
-            <AgentCard
-              key={a.name}
-              agent={a}
-              me={o?.me}
-              now={now}
-              peers={peers.get(a.name) || []}
-              picked={picked === a.name}
-              showStopped={showStopped}
-              onPick={() => pick(a.name)}
-            />
-          ))}
-          {stopped > 0 && (
-            <p className="stopped-toggle">
-              {stopped} {stopped === 1 ? 'session' : 'sessions'} stopped in the last day.
-              <button type="button" className="link-button" aria-pressed={showStopped} onClick={() => setShowStopped((v) => !v)}>
-                {showStopped ? 'Hide stopped sessions' : 'Show stopped sessions'}
-              </button>
-            </p>
-          )}
+      {!o && (overview.isError ? <p className="panel">{String(overview.error.message)}</p> : <div className="panel"><Signal label="Loading agents" /></div>)}
+      {o && !agents.length && (
+        <div className="panel">
+          <h2 className="panel-title">No agents yet</h2>
+          <p className="agent-does">Run this in a terminal to connect the agents on this machine:</p>
+          <InstallCommand command="birdie onboard" />
         </div>
-
-        <aside className="agents-aside" aria-label="Add an agent or send a message">
-          <AddAgent />
-          <SendForm
-            overview={o}
-            to={to}
-            setTo={(v) => {
-              setTo(v);
-              setPicked(v.split('/')[0]);
-            }}
-            textRef={textRef}
-          />
-        </aside>
-      </div>
+      )}
+      {GROUPS.map((g) => {
+        const list = agents.filter((a) => readinessOf(a) === g.id);
+        if (!list.length) return null;
+        return (
+          <section key={g.id} aria-labelledby={'group-' + g.id} className="agent-group">
+            <header className="agent-group-head">
+              <h2 id={'group-' + g.id} className="panel-title">{g.title}</h2>
+              <p>{g.sub}</p>
+            </header>
+            <ul>
+              {list.map((a) => (
+                <AgentRow key={a.name} agent={a} now={now} peers={peers.get(a.name) || []} />
+              ))}
+            </ul>
+          </section>
+        );
+      })}
     </>
   );
 }
 
-function cardId(name: string): string {
-  return 'agent-' + name.replace(/[^a-zA-Z0-9_-]/g, '-');
+/** What an agent is up to, in a few words. */
+function stateOf(a: Agent): string {
+  const live = liveSessions(a);
+  const n = a.health.waiting;
+  const waiting = n ? n + (n === 1 ? ' message' : ' messages') + ' waiting' : '';
+  if (a.delivery === 'webhook') return waiting || 'Reached by webhook';
+  if (a.delivery === 'acp') return waiting || 'birdie starts it';
+  if (!live.length) return waiting || 'Nothing waiting';
+  const needs = live.filter((s) => s.state === 'waiting').length;
+  const busy = live.filter((s) => s.state === 'busy').length;
+  const parts = [live.length + (live.length === 1 ? ' session' : ' sessions')];
+  if (needs) parts.push(needs + (needs === 1 ? ' needs you' : ' need you'));
+  else if (busy) parts.push(busy + ' busy');
+  if (waiting) parts.push(waiting);
+  return parts.join(', ');
 }
 
-function AgentCard({
-  agent: a,
-  me,
-  now,
-  peers,
-  picked,
-  showStopped,
-  onPick,
-}: {
-  agent: Agent;
-  me?: string;
-  now: number;
-  peers: string[];
-  picked: boolean;
-  showStopped: boolean;
-  onPick: () => void;
-}) {
-  const id = identity(a.name);
-  const h = a.health;
+function AgentRow({ agent: a, now, peers }: { agent: Agent; now: number; peers: string[] }) {
   const live = liveSessions(a);
+  // Running sessions show without a click; the rest of an agent waits for one.
+  const [open, setOpen] = useState(live.length > 0);
+  const [showStopped, setShowStopped] = useState(false);
+  const h = a.health;
+  const id = identity(a.name);
+  const name = a.label || a.name;
+  const does = a.description || (id.product !== a.name ? id.product + ' on this machine' : '');
+  const stopped = a.sessions.filter((s) => !s.live);
   const sessions = showStopped ? a.sessions : live;
-  const headingId = cardId(a.name) + '-name';
-  const known = id.product !== a.name;
-  const description =
-    a.description || (a.name === me ? 'You, in this web app. Messages you send here come from ' + me + '.' : known ? id.product + ' on this machine.' : '');
   const oldest = ms(h.oldest);
+  const moreId = 'agent-more-' + a.name.replace(/[^a-zA-Z0-9_-]/g, '-');
+  const needsYou = live.some((s) => s.state === 'waiting');
   return (
-    <article id={cardId(a.name)} aria-labelledby={headingId} className={'agent-card' + (picked ? ' is-picked' : '') + (h.error ? ' is-problem' : '')}>
-      <div className="agent-card-top">
-        <div className="agent-stage">
-          <LoopBird name={a.name} className="agent-stage-bird" />
-        </div>
-        <div className="agent-card-name">
-          <div>
-            <h2 id={headingId}>{a.label || a.name}</h2>
-            <span className="chip chip-done">{deliveryLabel(a.delivery)}</span>
-          </div>
-          {description && <p className="agent-card-desc">{description}</p>}
-        </div>
-        {a.name !== me && (
-          <button type="button" className="ghost-button" aria-pressed={picked} onClick={onPick}>
-            Message {a.label || a.name}
-          </button>
-        )}
+    <li className={'agent-item' + (h.error ? ' is-problem' : '')}>
+      <div className="agent-line">
+        <button type="button" className="agent-open" aria-expanded={open} aria-controls={moreId} onClick={() => setOpen((v) => !v)}>
+          <span className="agent-stage">
+            <LoopBird name={a.name} width={58} className="agent-stage-bird" />
+          </span>
+          <span className="agent-who">
+            <span className="agent-name">{name}</span>
+            {does && <span className="agent-does">{does}</span>}
+          </span>
+          <svg className="agent-chevron" aria-hidden="true" viewBox="0 0 16 16" width="16" height="16">
+            <path d="M6 3.5l4.5 4.5L6 12.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </button>
+        <span className="agent-state">{needsYou ? <span className="chip chip-attention">{stateOf(a)}</span> : stateOf(a)}</span>
+        <button type="button" className="ghost-button" aria-label={'Message ' + name} onClick={() => openPanel({ kind: 'message', to: a.name })}>
+          Message
+        </button>
       </div>
-
-      <dl className="agent-facts">
-        <div>
-          <dt>Sessions running</dt>
-          <dd>{a.delivery === 'pull' ? String(live.length) : 'none needed'}</dd>
-        </div>
-        <div>
-          <dt>Queued for it</dt>
-          <dd>{h.waiting ? h.waiting + (oldest !== null ? ', oldest ' + span(now - oldest) : '') : 'none'}</dd>
-        </div>
-        <div>
-          <dt>Last delivered</dt>
-          <dd>{ago(h.delivered, now)}</dd>
-        </div>
-        <div>
-          <dt>Talks to</dt>
-          <dd>{peers.length ? peers.map(labelOf).join(', ') : 'nobody today'}</dd>
-        </div>
-      </dl>
-
-      {sessions.length > 0 && (
-        <div className="sessions-table-wrap">
-          <table className="sessions-table">
-            <caption className="visually-hidden">Sessions of {a.label || a.name}</caption>
-            <thead>
-              <tr>
-                <th scope="col">Session</th>
-                <th scope="col">State</th>
-                <th scope="col">Branch</th>
-                <th scope="col">Folder</th>
-              </tr>
-            </thead>
-            <tbody>
-              {sessions.map((s) => (
-                <tr key={s.id} className={s.live ? undefined : 'is-stopped'}>
-                  <td>
-                    {s.name || s.id.slice(0, 8)}
-                    {s.default && s.live && <span className="muted"> · default</span>}
-                  </td>
-                  <td className="nowrap">
-                    <SessionStateMark session={s} now={now} />
-                  </td>
-                  <td className="nowrap muted">{s.branch || 'no branch'}</td>
-                  <td className="muted">{homePath(s.cwd) || 'unknown'}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
 
       {h.error && (
         <div className="agent-problem">
@@ -238,380 +129,51 @@ function AgentCard({
           {h.error_id && <a href={href.thread(h.error_id)}>Open thread</a>}
         </div>
       )}
-    </article>
-  );
-}
 
-/* Adding an agent: the web app builds the command, and you run it. */
-
-const TABS = [
-  { id: 'tool', label: 'A tool here' },
-  { id: 'webhook', label: 'A bot with a webhook' },
-  { id: 'headless', label: 'Headless' },
-] as const;
-type TabId = (typeof TABS)[number]['id'];
-
-function AddAgent() {
-  const [tab, setTab] = useState<TabId>('tool');
-  const refs = useRef<(HTMLButtonElement | null)[]>([]);
-  const onKey = (e: KeyboardEvent<HTMLButtonElement>, i: number) => {
-    let next = -1;
-    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') next = (i + 1) % TABS.length;
-    else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') next = (i - 1 + TABS.length) % TABS.length;
-    else if (e.key === 'Home') next = 0;
-    else if (e.key === 'End') next = TABS.length - 1;
-    if (next < 0) return;
-    e.preventDefault();
-    setTab(TABS[next].id);
-    refs.current[next]?.focus();
-  };
-  return (
-    <section id="add" aria-labelledby="add-title" className="add">
-      <div className="add-stage">
-        <h2 id="add-title" className="title">Add an agent</h2>
-        <p>Pick how it gets its messages.</p>
-        <div className="add-birds">
-          <Birds pose="loop" stage={false} />
-        </div>
-      </div>
-      <div role="tablist" aria-label="Kind of agent" className="tabs">
-        {TABS.map((t, i) => (
-          <button
-            key={t.id}
-            ref={(el) => {
-              refs.current[i] = el;
-            }}
-            id={'tab-' + t.id}
-            type="button"
-            role="tab"
-            className="tab"
-            aria-selected={tab === t.id}
-            aria-controls={'panel-' + t.id}
-            tabIndex={tab === t.id ? 0 : -1}
-            onClick={() => setTab(t.id)}
-            onKeyDown={(e) => onKey(e, i)}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
-      <div role="tabpanel" id={'panel-' + tab} aria-labelledby={'tab-' + tab} className="tabpanel" tabIndex={0}>
-        {tab === 'tool' && <ToolPanel />}
-        {tab === 'webhook' && <WebhookPanel />}
-        {tab === 'headless' && <HeadlessPanel />}
-      </div>
-    </section>
-  );
-}
-
-function ToolPanel() {
-  const tools = useTools(true);
-  const list = tools.data?.tools ?? [];
-  const missing = list.filter((t) => t.found && !t.connected);
-  return (
-    <>
-      <p>birdie finds Claude Code, Codex, Grok CLI, Hermes and Antigravity on your PATH and connects them. Restart their sessions afterwards.</p>
-      <div>
-        {tools.isPending && <p className="panel-empty">Looking for tools on this machine.</p>}
-        {tools.isError && <p className="panel-empty error-text">Error: {String(tools.error.message)}</p>}
-        {list.map((t) => (
-          <ToolRow key={t.name} tool={t} />
-        ))}
-      </div>
-      {missing.length > 1 && <InstallCommand command="birdie setup --all" />}
-      <p className="same-as">The web app doesn't run these. Copy a command and run it in a terminal.</p>
-    </>
-  );
-}
-
-function ToolRow({ tool: t }: { tool: Tool }) {
-  const state = t.connected ? 'connected' : t.found ? 'found, not connected' : 'not found';
-  return (
-    <div className="tool-row">
-      <AgentTile name={t.name} size={32} />
-      <span className="tool-name">
-        <span>{t.name}</span>
-        <span>{t.product}</span>
-      </span>
-      <span className={'tool-state' + (t.connected ? ' is-ok' : '')}>{state}</span>
-      {t.found && !t.connected && t.setup && <InstallCommand key={t.setup} command={t.setup} />}
-    </div>
-  );
-}
-
-const NAME_RE = /^[a-z0-9][a-z0-9.-]*$/;
-
-/** Quotes a value for a POSIX shell when it needs it. A leading ~ stays bare so it expands. */
-function shellArg(v: string): string {
-  if (/^[A-Za-z0-9_@%+=:,./~-]+$/.test(v)) return v;
-  if (v.startsWith('~/') && /^[A-Za-z0-9_@%+=:,./~-]+$/.test(v.slice(2).replace(/ /g, ''))) {
-    return '~/' + "'" + v.slice(2).replace(/'/g, "'\\''") + "'";
-  }
-  return "'" + v.replace(/'/g, "'\\''") + "'";
-}
-
-/** Always quoted, the way the docs write --acp "COMMAND". */
-function quotedArg(v: string): string {
-  if (!/["$`\\]/.test(v)) return '"' + v + '"';
-  return "'" + v.replace(/'/g, "'\\''") + "'";
-}
-
-function nameError(name: string): string | undefined {
-  if (!name) return undefined;
-  return NAME_RE.test(name) ? undefined : 'use lowercase letters, digits, dots and dashes, starting with a letter or digit';
-}
-
-function CommandOut({ command, ready }: { command: string; ready: boolean }) {
-  return (
-    <>
-      <InstallCommand key={command} command={command} />
-      <p className="same-as" role="status">
-        {ready ? 'Run this in a terminal to add the agent. The web app shows the command but never runs it.' : 'Fill in the fields above to finish the command.'}
-      </p>
-    </>
-  );
-}
-
-function WebhookPanel() {
-  const [name, setName] = useState('');
-  const [url, setUrl] = useState('');
-  const [file, setFile] = useState('');
-  const err = nameError(name.trim());
-  const command =
-    'birdie agent add ' + (name.trim() && !err ? name.trim() : 'NAME') +
-    ' --webhook ' + (url.trim() ? shellArg(url.trim()) : 'URL') +
-    ' --auth-file ' + (file.trim() ? shellArg(file.trim()) : 'PATH');
-  return (
-    <>
-      <p>For a bot that runs somewhere else, such as Grok Bot. birdie posts each message to its webhook and the bot answers with its token.</p>
-      <TextField label="Name" mono placeholder="grok-bot" hint="Lowercase letters, digits, dots, dashes" error={err} value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" spellCheck={false} />
-      <TextField label="Webhook URL" mono placeholder="https://…" type="url" value={url} onChange={(e) => setUrl(e.target.value)} autoComplete="off" spellCheck={false} />
-      <TextField
-        label="Secret file"
-        mono
-        placeholder="~/.config/grok-bot/sender-key"
-        hint="birdie reads the secret from this file; it never shows it"
-        value={file}
-        onChange={(e) => setFile(e.target.value)}
-        autoComplete="off"
-        spellCheck={false}
-      />
-      <CommandOut command={command} ready={!!(name.trim() && !err && url.trim() && file.trim())} />
-    </>
-  );
-}
-
-function HeadlessPanel() {
-  const [name, setName] = useState('');
-  const [cmd, setCmd] = useState('');
-  const [dir, setDir] = useState('');
-  const err = nameError(name.trim());
-  const command =
-    'birdie agent add ' + (name.trim() && !err ? name.trim() : 'NAME') +
-    ' --acp ' + (cmd.trim() ? quotedArg(cmd.trim()) : '"COMMAND"') +
-    (dir.trim() ? ' --cwd ' + shellArg(dir.trim()) : ' --cwd DIR');
-  return (
-    <>
-      <p>No window needs to be open. For each message, birdie starts the agent, waits for its answer and posts it back.</p>
-      <TextField label="Name" mono placeholder="grok" hint="Lowercase letters, digits, dots, dashes" error={err} value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" spellCheck={false} />
-      <TextField label="Command" mono placeholder="grok agent stdio" value={cmd} onChange={(e) => setCmd(e.target.value)} autoComplete="off" spellCheck={false} />
-      <TextField label="Working folder" mono placeholder="~/grok-work" hint="Leave it out of the command to use your home folder" value={dir} onChange={(e) => setDir(e.target.value)} autoComplete="off" spellCheck={false} />
-      <CommandOut command={command} ready={!!(name.trim() && !err && cmd.trim())} />
-    </>
-  );
-}
-
-/* Sending a message as the web app's own agent. */
-
-interface Target {
-  value: string;
-  label: string;
-}
-
-function targetsOf(o: Overview | undefined): Target[] {
-  const out: Target[] = [];
-  for (const a of agentsOf(o)) {
-    if (a.name === o?.me) continue;
-    const def = defaultSession(a);
-    out.push({ value: a.name, label: labelOf(a.name) + (def && liveSessions(a).length > 1 ? ' (its default session)' : '') });
-    for (const s of liveSessions(a)) {
-      // The bare name already reaches the default session.
-      if (def && def.session.id === s.id) continue;
-      out.push({ value: sessionAddress(s), label: sessionWho(s) });
-    }
-  }
-  return out;
-}
-
-/** Where a message to `to` goes, and how soon it's seen. */
-function resolve(o: Overview | undefined, to: string): string {
-  if (!o || !to) return '';
-  const [name, sess] = [to.split('/')[0], to.includes('/') ? to.slice(to.indexOf('/') + 1) : ''];
-  const a = findAgent(o, name);
-  if (!a) return 'birdie holds it until an agent called ' + name + ' exists.';
-  let s: string;
-  let waiting = false;
-  if (sess) {
-    const found = a.sessions.find((x) => sessionAddress(x) === to || x.id === sess || x.name === sess);
-    if (found && found.live) {
-      s = 'Goes to ' + who(to) + ', this session.';
-      waiting = found.state === 'waiting';
-    } else s = who(to) + " isn't running, so it waits until that session comes back.";
-  } else if (a.delivery === 'webhook') {
-    s = 'Goes to ' + labelOf(name) + "'s webhook.";
-  } else if (a.delivery === 'acp') {
-    s = 'birdie starts ' + labelOf(name) + ' for it, waits for the answer and posts it back.';
-  } else {
-    const def = defaultSession(a);
-    if (def) {
-      s = 'Goes to ' + sessionWho(def.session) + ', ' + def.why + '.';
-      waiting = def.session.state === 'waiting';
-    } else s = 'No session of ' + labelOf(name) + ' is running, so it waits until one starts.';
-  }
-  if (waiting) s += ' That session is waiting for your answer, so it sees this once you answer it.';
-  if (a.health.error) s += ' Its deliveries are failing right now (' + errorText(a.health.error, 80) + '), so it may wait while birdie retries.';
-  return s;
-}
-
-function SendForm({
-  overview: o,
-  to,
-  setTo,
-  textRef,
-}: {
-  overview: Overview | undefined;
-  to: string;
-  setTo: (v: string) => void;
-  textRef: RefObject<HTMLTextAreaElement>;
-}) {
-  const client = useQueryClient();
-  const targets = useMemo(() => targetsOf(o), [o]);
-  const [text, setText] = useState('');
-  const [title, setTitle] = useState('');
-  const [invalid, setInvalid] = useState(false);
-  const [sendError, setSendError] = useState('');
-
-  // Fall back to the first agent when nothing, or something gone, is picked.
-  const value = targets.some((t) => t.value === to) ? to : to && to.includes('/') ? to : targets[0]?.value || '';
-  const options = targets.some((t) => t.value === value) || !value ? targets : [...targets, { value, label: value + " (not running)" }];
-
-  const mutation = useMutation({
-    mutationFn: api.send,
-    onSuccess: (result) => {
-      setSendError('');
-      setText('');
-      setTitle('');
-      client.invalidateQueries({ queryKey: keys.overview });
-      client.invalidateQueries({ queryKey: keys.threads });
-      // The conversation goes on in its thread, where the answer will come.
-      const thread = result.thread_id || result.id;
-      focusReplyIn(thread);
-      window.location.hash = href.thread(thread);
-    },
-    onError: (err) => {
-      setSendError(err instanceof Error ? err.message : String(err));
-    },
-  });
-
-  const submit = (e: { preventDefault(): void }) => {
-    e.preventDefault();
-    if (!text.trim()) {
-      setInvalid(true);
-      textRef.current?.focus();
-      return;
-    }
-    if (!value) return;
-    setInvalid(false);
-    mutation.mutate({ to: value, content: text.trim(), title: title.trim() || undefined });
-  };
-
-  return (
-    <section id="send" aria-labelledby="send-title" className="send">
-      <div className="send-head">
-        <h2 id="send-title" className="title">Send a message</h2>
-        <p>
-          You send as yourself. The thread opens in Messages, where you can keep talking.
-        </p>
-      </div>
-      <form onSubmit={submit} noValidate className="send-form">
-        <div className="field">
-          <label id="send-to-label" onClick={() => document.getElementById('send-to')?.focus()}>To</label>
-          <Select
-            id="send-to"
-            labelledBy="send-to-label"
-            describedBy="send-to-note"
-            value={value}
-            onChange={setTo}
-            placeholder="No agents yet"
-            options={options.map((t) => ({
-              value: t.value,
-              label: t.label,
-              hint: t.label === t.value ? undefined : t.value,
-              icon: <AgentTile name={agentOf(t.value)} size={28} />,
-            }))}
-          />
-          <span id="send-to-note" className="field-note">{resolve(o, value)}</span>
-        </div>
-        <div className="field">
-          <label htmlFor="send-thread-title">
-            Title <span className="field-optional">(optional)</span>
-          </label>
-          <input
-            id="send-thread-title"
-            className="textarea text-input"
-            value={title}
-            maxLength={100}
-            onChange={(e) => setTitle(e.target.value)}
-            placeholder="What it's about. Left empty, it's named after your message."
-            aria-describedby="send-thread-title-note"
-          />
-          <span id="send-thread-title-note" className="field-note">
-            Names the new thread. Anyone in it can rename it later.
-          </span>
-        </div>
-        <div className="field">
-          <label htmlFor="send-text">Message</label>
-          <textarea
-            id="send-text"
-            ref={textRef}
-            className="textarea"
-            rows={4}
-            aria-invalid={invalid}
-            aria-describedby={invalid ? 'send-text-error' : undefined}
-            value={text}
-            onChange={(e) => {
-              setText(e.target.value);
-              if (invalid) setInvalid(false);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) submit(e);
-            }}
-            placeholder="Ask for something the other agent can do on its own."
-          />
-          {invalid && (
-            <span id="send-text-error" className="field-error">
-              Error: write a message first.
-            </span>
-          )}
-        </div>
-        <div className="send-row">
-          <Button kind="primary" type="submit" disabled={mutation.isPending || !value}>
-            {mutation.isPending ? 'Sending' : 'Send'}
-          </Button>
-          <span className="same-as">Same as: birdie send --as {o?.me || 'me'} --to {value || 'NAME'} "…"</span>
-        </div>
-      </form>
-      <div role="status" aria-live="polite">
-        {sendError && (
-          <div className="sent is-problem">
-            <Letter tone="request" size={28} />
-            <div className="sent-body">
-              <span className="sent-title">Error: the message wasn't sent</span>
-              <span className="sent-detail">{sendError}. Your message is still in the box, so you can try again.</span>
-            </div>
+      <div id={moreId} className="agent-more" hidden={!open}>
+        {sessions.length > 0 && (
+          <ul className="agent-sessions" aria-label={'Sessions of ' + name}>
+            {sessions.map((s) => (
+              <li key={s.id} className={s.live ? undefined : 'is-stopped'}>
+                <span className="agent-session-name">
+                  {s.name || s.id.slice(0, 8)}
+                  {s.default && s.live && <span className="muted"> · default</span>}
+                </span>
+                <span className="agent-session-state">
+                  <SessionStateMark session={s} now={now} />
+                </span>
+                <span className="agent-session-where" title={homePath(s.cwd)}>
+                  {homePath(s.cwd) || 'unknown folder'}
+                  {s.branch && ' on ' + s.branch}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+        <dl className="agent-facts">
+          <div>
+            <dt>Queued for it</dt>
+            <dd>{h.waiting ? h.waiting + (oldest !== null ? ', oldest ' + span(now - oldest) : '') : 'none'}</dd>
           </div>
+          <div>
+            <dt>Last delivered</dt>
+            <dd>{ago(h.delivered, now)}</dd>
+          </div>
+          <div>
+            <dt>Talks to</dt>
+            <dd>{peers.length ? peers.map(labelOf).join(', ') : 'nobody today'}</dd>
+          </div>
+          <div>
+            <dt>Name on the bus</dt>
+            <dd className="mono">{a.name}</dd>
+          </div>
+        </dl>
+        {stopped.length > 0 && (
+          <button type="button" className="link-button" aria-pressed={showStopped} onClick={() => setShowStopped((v) => !v)}>
+            {showStopped ? 'Hide stopped sessions' : 'Show ' + stopped.length + (stopped.length === 1 ? ' session' : ' sessions') + ' stopped in the last day'}
+          </button>
         )}
       </div>
-    </section>
+    </li>
   );
 }

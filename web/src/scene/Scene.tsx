@@ -129,7 +129,7 @@ function logoFrame(u: number) {
   };
 }
 
-/** Opens the Agents page with that agent picked to message. */
+/** Opens the new message panel with that agent picked. */
 function openAgent(name: string) {
   window.location.hash = href.agent(name);
 }
@@ -476,7 +476,7 @@ export function Scene({ overview, recent }: Props) {
 
   const calm = noMessages && (
     <p className="scene-calm">
-      Everyone is asleep until the first message. <a href={href.send}>Send one from Agents</a>
+      Everyone is asleep until the first message. <a href={href.send}>Send one</a>
     </p>
   );
 

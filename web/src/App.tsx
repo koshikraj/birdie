@@ -3,9 +3,14 @@ import { useQueryClient } from '@tanstack/react-query';
 import { ApiFailure, api } from './api/client';
 import { startEvents } from './api/events';
 import { useOverview } from './api/hooks';
-import { Banner, CenterPage, Footer, Header, SignIn } from './components/Shell';
+import { AddAgent } from './components/AddAgent';
+import { Dialog, SheetHead } from './components/Dialog';
+import { Find } from './components/Find';
+import { NewMessage } from './components/NewMessage';
+import { Banner, CenterPage, Footer, Header, SignIn, TabBar } from './components/Shell';
 import { Logo } from './ds';
 import { connection, useConnection } from './lib/connection';
+import { closePanel, openPanel, usePanel } from './lib/panel';
 import { useRoute } from './lib/router';
 import { AgentsPage } from './pages/Agents';
 import { DashboardPage } from './pages/Dashboard';
@@ -87,6 +92,16 @@ function SignedIn() {
   useEffect(() => startEvents(client), [client]);
 
   useEffect(() => {
+    const on = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() !== 'k' || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+      e.preventDefault();
+      openPanel({ kind: 'find' });
+    };
+    window.addEventListener('keydown', on);
+    return () => window.removeEventListener('keydown', on);
+  }, []);
+
+  useEffect(() => {
     const names = { dashboard: 'birdie', agents: 'Agents · birdie', messages: 'Messages · birdie' };
     document.title = names[route.page];
   }, [route.page]);
@@ -103,10 +118,32 @@ function SignedIn() {
       <Banner />
       <main id="main" tabIndex={-1} className="app-main">
         {route.page === 'dashboard' && <DashboardPage />}
-        {route.page === 'agents' && <AgentsPage section={route.section} to={route.to} />}
+        {route.page === 'agents' && <AgentsPage />}
         {route.page === 'messages' && <MessagesPage id={route.id} />}
       </main>
       <Footer version={overview.data?.version} />
+      <TabBar route={route} />
+      <Panels />
     </div>
+  );
+}
+
+/** Whatever is open over the page. */
+function Panels() {
+  const panel = usePanel();
+  if (!panel) return null;
+  if (panel.kind === 'find') {
+    return (
+      <Dialog key="find" kind="box" label="Find" onClose={closePanel}>
+        <Find />
+      </Dialog>
+    );
+  }
+  const title = panel.kind === 'add' ? 'Add an agent' : 'New message';
+  return (
+    <Dialog key={panel.kind} kind="sheet" label={title} onClose={closePanel}>
+      <SheetHead title={title} onClose={closePanel} />
+      {panel.kind === 'add' ? <AddAgent /> : <NewMessage to={panel.to} text={panel.text} />}
+    </Dialog>
   );
 }
