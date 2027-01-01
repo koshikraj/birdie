@@ -4,75 +4,155 @@ import { ApiFailure, api } from '../api/client';
 import { keys, useOverview, useThread, useThreads } from '../api/hooks';
 import type { Agent, Delivery, ThreadSummary, Tracked } from '../api/types';
 import { AgentTile } from '../components/AgentTile';
-import { StatusChip } from '../components/bits';
+import { DeliveryIcon, markOf } from '../components/DeliveryIcon';
+import { MessageText } from '../components/MessageText';
 import { Scroller } from '../components/Scroller';
 import { Select } from '../components/Select';
 import { Button } from '../ds';
 import { Loading, Skeleton, Typing } from '../components/Signal';
 import { TilePair } from '../components/TilePair';
 import { TileStack } from '../components/TileStack';
-import { ME, agentOf, agentsOf, defaultSession, homePath, labelOf, liveSessions, who } from '../lib/agents';
+import { ME, agentOf, agentsIn, agentsOf, defaultSession, homePath, labelOf, liveSessions, who } from '../lib/agents';
 import { isSystem, mentionIn, mentionQuery, takeFocus } from '../lib/compose';
+import { useMedia } from '../lib/media';
+import { openPanel } from '../lib/panel';
 import { href } from '../lib/router';
 import { MAX_TRIES, chipFor, errorText, progress, threadChip, troubled } from '../lib/status';
 import { ago, ms, useNow } from '../lib/time';
 
+/** The tabs over the thread list. */
+const TABS = [
+  { id: 'yours', label: 'Yours' },
+  { id: 'waiting', label: 'Waiting' },
+  { id: 'agents', label: 'Between agents' },
+  { id: 'all', label: 'All' },
+] as const;
+type Tab = (typeof TABS)[number]['id'];
+
+function inTab(t: ThreadSummary, tab: Tab, me: string): boolean {
+  if (tab === 'yours') return t.participants.includes(me);
+  if (tab === 'agents') return !t.participants.includes(me);
+  // An answer you haven't opened isn't waiting for an agent; it's unread.
+  if (tab === 'waiting') return t.problem || ((t.status === 'queued' || t.status === 'claimed') && agentOf(t.last_to) !== me);
+  return true;
+}
+
 export function MessagesPage({ id }: { id?: string }) {
   const threads = useThreads();
-  const list = useMemo(() => threads.data?.threads ?? [], [threads.data]);
-  const selected = id || list[0]?.id;
+  const me = useOverview().data?.me || ME;
+  const all = useMemo(() => threads.data?.threads ?? [], [threads.data]);
+  const [picked, setPicked] = useState<Tab | null>(null);
+  // On a narrow screen the list and the open thread take turns.
+  const narrow = useMedia('(max-width: 959px)');
+  const tab: Tab = picked ?? (all.some((t) => inTab(t, 'yours', me)) ? 'yours' : 'all');
+  const [onlyUnread, setOnlyUnread] = useState(false);
+  const inList = useMemo(() => all.filter((t) => inTab(t, tab, me)), [all, tab, me]);
+  const unread = inList.filter((t) => t.unread > 0).length;
+  // The open thread stays in the list after you read it, so the list doesn't jump.
+  const list = useMemo(() => (onlyUnread ? inList.filter((t) => t.unread > 0 || t.id === id) : inList), [inList, onlyUnread, id]);
+  // Opening a thread reads it, so nothing opens on its own on a narrow screen, or among the
+  // unread ones, where reading the first would bring up the next, and read that too.
+  const selected = id || (narrow || onlyUnread ? undefined : list[0]?.id);
   const thread = useThread(selected);
   const now = useNow();
   // The route may name a message; the thread it belongs to is the one to mark.
   const threadId = thread.data?.id || selected;
   const row = useRef<HTMLDivElement>(null);
-  const height = useFitHeight(row);
+  const height = useFitHeight(row, narrow && !!id);
+
+  // A link to a thread the tab leaves out moves to the tab with every thread.
+  const linked = useRef('');
+  useEffect(() => {
+    if (!id || !threadId || linked.current === id) return;
+    const t = all.find((x) => x.id === threadId);
+    if (!t) return;
+    linked.current = id;
+    if (!inTab(t, tab, me)) setPicked('all');
+  }, [id, threadId, all, tab, me]);
 
   return (
     <>
-      <div className="page-head">
-        <h1 className="page-title">Messages</h1>
-        <p className="page-lede">Every conversation between your agents, and how far each message got.</p>
-      </div>
+      {!(narrow && id) && (
+        <div className="page-head">
+          <h1 className="page-title">Messages</h1>
+          <p className="page-lede">Every conversation between your agents, and how far each message got.</p>
+        </div>
+      )}
       <div ref={row} className="row-wrap messages-row" style={height ? ({ '--fit-h': height + 'px' } as CSSProperties) : undefined}>
-        <section aria-labelledby="threads-title" className="panel threads">
-          <h2 id="threads-title" className="panel-title">Threads</h2>
-          {!list.length ? (
-            threads.isPending && !threads.isError ? (
-              <div>
-                <Loading label="Loading threads" />
-                <Skeleton rows={4} />
+        {!(narrow && id) && (
+          <section aria-label="Threads" className="panel threads">
+            <div className="thread-tabs" role="group" aria-label="Which threads to show">
+              {TABS.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  aria-pressed={tab === t.id}
+                  onClick={() => {
+                    setPicked(t.id);
+                    // Keep the open thread on screen when the new tab leaves it out.
+                    if (id) linked.current = id;
+                  }}
+                >
+                  {t.label}
+                  {t.id !== 'all' && <span className="thread-tab-count"> {all.filter((x) => inTab(x, t.id, me)).length}</span>}
+                </button>
+              ))}
+            </div>
+            {(unread > 0 || onlyUnread) && (
+              <div className="thread-unread-bar">
+                <span>{unread ? unread + (unread === 1 ? ' thread has' : ' threads have') + ' new answers' : 'You have read everything'}</span>
+                <button type="button" className="link-button" aria-pressed={onlyUnread} onClick={() => setOnlyUnread((v) => !v)}>
+                  {onlyUnread ? 'Show every thread' : 'Show only these'}
+                </button>
               </div>
+            )}
+            {!list.length ? (
+              threads.isPending && !threads.isError ? (
+                <div>
+                  <Loading label="Loading threads" />
+                  <Skeleton rows={4} />
+                </div>
+              ) : (
+                <p className="panel-empty">
+                  {threads.isError
+                    ? "Threads can't load until birdie is reachable."
+                    : !all.length
+                      ? 'No messages yet. Start one with New message, and its thread shows up here.'
+                      : tab === 'waiting'
+                        ? 'Nothing is waiting. Every message reached its agent.'
+                        : 'No threads here.'}
+                </p>
+              )
             ) : (
-              <p className="panel-empty">{threads.isError ? "Threads can't load until birdie is reachable." : 'No messages yet. Send one from Agents, and its thread shows up here.'}</p>
-            )
-          ) : (
-            <Scroller label="Threads" className="threads-scroll">
-              <ul className="thread-items">
-                {list.map((t) => (
-                  <li key={t.id}>
-                    <ThreadItem t={t} on={t.id === threadId} now={now} />
-                  </li>
-                ))}
-              </ul>
-            </Scroller>
-          )}
-        </section>
-        <ThreadDetail key={selected} id={selected} target={id} query={thread} now={now} />
+              <Scroller label="Threads" className="threads-scroll">
+                <ul className="thread-items">
+                  {list.map((t) => (
+                    <li key={t.id}>
+                      <ThreadItem t={t} on={t.id === threadId} now={now} />
+                    </li>
+                  ))}
+                </ul>
+              </Scroller>
+            )}
+          </section>
+        )}
+        {(!narrow || id) && <ThreadDetail key={selected} id={selected} target={id} query={thread} now={now} back={narrow} />}
       </div>
     </>
   );
 }
 
-/** The page's two panels fill the window below where they start, so each scrolls on its own. */
-function useFitHeight(ref: RefObject<HTMLElement>): number | undefined {
+/** The page's panels fill the window below where they start, so each scrolls on its own. */
+function useFitHeight(ref: RefObject<HTMLElement>, alone: boolean): number | undefined {
   const [h, setH] = useState<number>();
   useLayoutEffect(() => {
     const fit = () => {
       const el = ref.current;
       if (!el) return;
       const top = el.getBoundingClientRect().top + window.scrollY;
-      const next = Math.max(440, Math.floor(window.innerHeight - top - 40));
+      // Leave room for the tab bar where there is one.
+      const bar = document.querySelector<HTMLElement>('.tab-bar')?.offsetHeight ?? 0;
+      const next = Math.max(alone ? 320 : 440, Math.floor(window.innerHeight - top - (bar ? bar + 12 : 40)));
       setH((h) => (h === next ? h : next));
     };
     fit();
@@ -83,41 +163,44 @@ function useFitHeight(ref: RefObject<HTMLElement>): number | undefined {
       window.removeEventListener('resize', fit);
       ro.disconnect();
     };
-  }, [ref]);
+  }, [ref, alone]);
   return h;
 }
 
-/** The agents in a thread, each once, in the order they joined. */
-function agentsIn(names: string[]): string[] {
-  const out: string[] = [];
-  for (const n of names) {
-    const a = agentOf(n);
-    if (!out.includes(a)) out.push(a);
-  }
-  return out;
-}
-
 function ThreadItem({ t, on, now }: { t: ThreadSummary; on: boolean; now: number }) {
-  const agents = agentsIn(t.participants.length ? t.participants : [t.last_from]);
+  const agents = agentsIn(t.participants.length ? t.participants : [agentOf(t.last_from)]);
+  const chip = threadChip(t);
+  const between = agents.map(labelOf).join(' ⇄ ');
+  // The ticks say the usual states; words are for what needs a look.
+  const words = chip.tone === 'problem' ? chip.label : t.status === 'queued' && !t.unread ? 'waiting for ' + labelOf(agentOf(t.last_to)) : '';
   return (
-    <a href={href.thread(t.id)} className="thread-item" aria-current={on ? 'true' : undefined}>
+    <a href={href.thread(t.id)} className={'thread-item' + (t.unread ? ' is-unread' : '')} aria-current={on ? 'true' : undefined}>
       <TilePair a={agents[0]} b={agents[1]} more={agents.length - 2} size={30} />
       <span className="thread-item-body">
-        <span className="thread-item-top">
-          <span className="thread-item-title">{t.title || agents.map(labelOf).join(' ⇄ ')}</span>
-          <span className="thread-item-when">{ago(t.last_at, now)}</span>
+        <span className="thread-item-title">{t.title || between}</span>
+        <span className="thread-item-between">
+          {t.title && <span>{between} · </span>}
+          {ago(t.last_at, now)}
         </span>
-        {t.title && <span className="thread-item-between">{agents.map(labelOf).join(' ⇄ ')}</span>}
         <span className="thread-item-preview">
-          <span className="thread-item-who">{labelOf(agentOf(t.last_from))}:</span> {t.last_text}
+          <DeliveryIcon mark={markOf(t.status, t.problem)} label={chip.label} />
+          <span className="thread-item-last">
+            <span className="thread-item-who">{labelOf(agentOf(t.last_from))}:</span> {t.last_text}
+          </span>
         </span>
-        <StatusChip chip={threadChip(t)} />
+        {words && <span className={'thread-item-words' + (chip.tone === 'problem' ? ' is-problem' : '')}>{words}</span>}
       </span>
+      {t.unread > 0 && (
+        <span className="nav-count thread-unread">
+          {t.unread}
+          <span className="visually-hidden"> unread</span>
+        </span>
+      )}
     </a>
   );
 }
 
-function ThreadDetail({ id, target, query, now }: { id?: string; target?: string; query: ReturnType<typeof useThread>; now: number }) {
+function ThreadDetail({ id, target, query, now, back }: { id?: string; target?: string; query: ReturnType<typeof useThread>; now: number; back: boolean }) {
   const overview = useOverview();
   const me = overview.data?.me || ME;
   const kinds = useMemo(() => {
@@ -173,6 +256,14 @@ function ThreadDetail({ id, target, query, now }: { id?: string; target?: string
     else if (grew && atBottom.current) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
   }, [messages, target]);
 
+  const backLink = back && (
+    <a href={href.messages} className="icon-button chat-back" aria-label="Back to the threads">
+      <svg aria-hidden="true" viewBox="0 0 16 16" width="20" height="20">
+        <path d="M10 3L5 8l5 5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    </a>
+  );
+
   if (!id) {
     return (
       <section aria-labelledby="thread-title" className="panel thread chat">
@@ -185,6 +276,7 @@ function ThreadDetail({ id, target, query, now }: { id?: string; target?: string
     const gone = query.error instanceof ApiFailure && query.error.status === 404;
     return (
       <section aria-labelledby="thread-title" className="panel thread chat">
+        {backLink}
         <h2 id="thread-title" className="panel-title">{gone ? "That thread isn't here" : "Couldn't load the thread"}</h2>
         <p className="panel-empty">{gone ? 'There is no thread or message with the id ' + id + '.' : String(query.error.message)}</p>
       </section>
@@ -205,6 +297,7 @@ function ThreadDetail({ id, target, query, now }: { id?: string; target?: string
   return (
     <section aria-labelledby="thread-title" className="panel thread chat">
       <div className="chat-head">
+        {backLink}
         {agents.length > 0 && <TileStack names={agents} size={38} max={4} className="chat-head-stack" />}
         <div className="chat-head-text">
           <ThreadTitle
@@ -282,6 +375,7 @@ function ThreadDetail({ id, target, query, now }: { id?: string; target?: string
       <Composer
         key={data.id}
         threadId={data.id}
+        title={data.title || ''}
         messages={messages}
         me={me}
         everyone={agentsOf(overview.data)}
@@ -486,6 +580,7 @@ function short(text: string, n = 80): string {
  */
 function Composer({
   threadId,
+  title,
   messages,
   me,
   everyone,
@@ -494,6 +589,7 @@ function Composer({
   onSent,
 }: {
   threadId: string;
+  title: string;
   messages: Tracked[];
   me: string;
   everyone: Agent[];
@@ -570,7 +666,21 @@ function Composer({
   });
 
   if (!messages.some((m) => m.from === me || m.to === me)) {
-    return <p className="chat-compose-note">You're not in this thread, so you can't write in it. Only the agents in a thread can.</p>;
+    const ask = members[0];
+    return (
+      <div className="chat-compose-note">
+        <p>You're reading along. Only the agents in this thread can write in it.</p>
+        {ask && (
+          <button
+            type="button"
+            className="ghost-button"
+            onClick={() => openPanel({ kind: 'message', to: ask, text: 'About your thread ' + (title ? '"' + title + '" (' + threadId + ')' : threadId) + ': ' })}
+          >
+            Ask {labelOf(ask)} about this
+          </button>
+        )}
+      </div>
+    );
   }
   if (!to) return null;
 
@@ -831,12 +941,13 @@ function Bubble({
               if (!window.getSelection()?.toString()) toggle();
             }}
           >
-            {m.content}
+            <MessageText text={m.content} />
           </div>
           <div className="chat-meta-row">
             <button type="button" className={'chat-meta' + (troubled(m) ? ' is-problem' : '')} aria-expanded={open} aria-controls={detailsId} onClick={toggle}>
               <time dateTime={m.created_at}>{hm(m.created_at)}</time>
               <span aria-hidden="true">·</span>
+              <DeliveryIcon mark={markOf(m.status, !!m.error)} />
               <span>{chip.label}</span>
               <svg aria-hidden="true" viewBox="0 0 16 16" width="12" height="12" className="chat-meta-chevron">
                 <path d="M3.5 6l4.5 4.5L12.5 6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
