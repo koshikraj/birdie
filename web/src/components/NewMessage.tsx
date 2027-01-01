@@ -13,8 +13,25 @@ import { errorText } from '../lib/status';
 import { AgentTile } from './AgentTile';
 import { Select } from './Select';
 
-/** What you were writing, kept while the panel is closed. It lasts until the page reloads. */
-const draft = { to: '', session: '', title: '', text: '' };
+interface Draft {
+  to: string;
+  session: string;
+  title: string;
+  text: string;
+}
+
+/**
+ * What you were writing, kept while the panel is closed. It lasts until the page
+ * reloads. A message that starts with given text, such as a question about a
+ * thread, has a draft of its own, so neither replaces the other.
+ */
+const drafts = new Map<string, Draft>();
+
+function draftFor(start: string): Draft {
+  let d = drafts.get(start);
+  if (!d) drafts.set(start, (d = { to: '', session: '', title: '', text: start }));
+  return d;
+}
 
 /** Where a message to that agent goes, and how soon it's seen. */
 function resolve(a: Agent, session: string): string {
@@ -52,14 +69,15 @@ function targets(o: Overview | undefined): Agent[] {
 }
 
 /** Starts a thread with an agent, from any page. */
-export function NewMessage({ to: asked, text: start }: { to?: string; text?: string }) {
+export function NewMessage({ to: asked, text: start = '' }: { to?: string; text?: string }) {
+  const draft = draftFor(start);
   const client = useQueryClient();
   const o = useOverview().data;
   const agents = targets(o);
   const [to, setTo] = useState(asked ? agentOf(asked) : draft.to);
   const [session, setSession] = useState(asked ? '' : draft.session);
   const [title, setTitle] = useState(draft.title);
-  const [text, setText] = useState(draft.text || start || '');
+  const [text, setText] = useState(draft.text);
   const [invalid, setInvalid] = useState(false);
   const [sendError, setSendError] = useState('');
   const box = useRef<HTMLTextAreaElement>(null);
@@ -67,7 +85,7 @@ export function NewMessage({ to: asked, text: start }: { to?: string; text?: str
 
   useEffect(() => {
     Object.assign(draft, { to, session, title, text });
-  }, [to, session, title, text]);
+  }, [draft, to, session, title, text]);
 
   // With someone picked already, the next thing to do is write; otherwise it's picking someone.
   useEffect(() => {
@@ -89,7 +107,7 @@ export function NewMessage({ to: asked, text: start }: { to?: string; text?: str
   const mutation = useMutation({
     mutationFn: api.send,
     onSuccess: (result) => {
-      Object.assign(draft, { to: '', session: '', title: '', text: '' });
+      drafts.delete(start);
       client.invalidateQueries({ queryKey: keys.overview });
       client.invalidateQueries({ queryKey: keys.threads });
       // The conversation goes on in its thread, where the answer will come.
