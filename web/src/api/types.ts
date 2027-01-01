@@ -116,6 +116,7 @@ export interface ThreadSummary {
   last_at: string;
   last_from: string;
   last_to: string;
+  /** The start of the last message, at most 300 characters. */
   last_text: string;
   /** The last message's status. */
   status: MessageStatus;

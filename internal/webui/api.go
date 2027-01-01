@@ -214,6 +214,16 @@ func (s *server) recent(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"messages": s.currentLabels(r).tracks(msgs)})
 }
 
+// preview is the start of a message, for a list of threads. Messages can be
+// long, and a list only shows their first line.
+func preview(text string) string {
+	const most = 300
+	if r := []rune(text); len(r) > most {
+		return string(r[:most])
+	}
+	return text
+}
+
 func (s *server) threads(w http.ResponseWriter, r *http.Request) {
 	list, err := s.Store.RecentThreads(r.Context(), Me, limit(r, 30, 200))
 	if err != nil {
@@ -235,7 +245,7 @@ func (s *server) threads(w http.ResponseWriter, r *http.Request) {
 		last := l.track(t.Last)
 		out[i] = map[string]any{
 			"id": t.ID, "title": titles[t.ID], "participants": t.Participants, "count": t.Count, "last_at": t.Last.CreatedAt,
-			"last_from": last.FromLabel, "last_to": last.ToLabel, "last_text": t.Last.Content, "status": t.Last.Status, "problem": t.Problem, "unread": t.Unread,
+			"last_from": last.FromLabel, "last_to": last.ToLabel, "last_text": preview(t.Last.Content), "status": t.Last.Status, "problem": t.Problem, "unread": t.Unread,
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"threads": out})
