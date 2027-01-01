@@ -48,15 +48,21 @@ export function MessagesPage({ id }: { id?: string }) {
   const [onlyUnread, setOnlyUnread] = useState(false);
   const inList = useMemo(() => all.filter((t) => inTab(t, tab, me)), [all, tab, me]);
   const unread = inList.filter((t) => t.unread > 0).length;
-  // The open thread stays in the list after you read it, so the list doesn't jump.
-  const list = useMemo(() => (onlyUnread ? inList.filter((t) => t.unread > 0 || t.id === id) : inList), [inList, onlyUnread, id]);
-  // Opening a thread reads it, so nothing opens on its own on a narrow screen, or among the
-  // unread ones, where reading the first would bring up the next, and read that too.
-  const selected = id || (narrow || onlyUnread ? undefined : list[0]?.id);
+  // What's open without an id in the link: the thread you opened last, or the newest one when you
+  // arrive. It's decided once, so a new message or another tab never swaps the open thread. Opening
+  // a thread reads its answers, so an unread one waits for a click. '' is none; null, not decided yet.
+  const [kept, setKept] = useState<string | null>(null);
+  useEffect(() => {
+    if (id) setKept(id);
+    else if (kept === null && inList.length) setKept(inList[0].unread ? '' : inList[0].id);
+  }, [id, kept, inList]);
+  const selected = id || (narrow ? undefined : kept || undefined);
   const thread = useThread(selected);
   const now = useNow();
   // The route may name a message; the thread it belongs to is the one to mark.
   const threadId = thread.data?.id || selected;
+  // The open thread stays in the list after you read it, so the list doesn't jump.
+  const list = useMemo(() => (onlyUnread ? inList.filter((t) => t.unread > 0 || t.id === threadId) : inList), [inList, onlyUnread, threadId]);
   const row = useRef<HTMLDivElement>(null);
   const height = useFitHeight(row, narrow && !!id);
 
