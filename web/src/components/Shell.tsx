@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
+import { useOverview } from '../api/hooks';
 import { Button, Logo } from '../ds';
-import { ME } from '../lib/agents';
+import { ME, findAgent } from '../lib/agents';
 import { connection, reachable, useConnection } from '../lib/connection';
+import { openPanel } from '../lib/panel';
 import { href, type Route } from '../lib/router';
 import { setTheme, useTheme, type ThemeChoice } from '../lib/theme';
 import { ago, useNow } from '../lib/time';
@@ -16,9 +18,43 @@ const NAV: { page: Route['page']; label: string; href: string }[] = [
   { page: 'messages', label: 'Messages', href: href.messages },
 ];
 
+/** Messages to you that you haven't opened yet. */
+function useUnread(): number {
+  const o = useOverview().data;
+  return (o && findAgent(o, o.me)?.health.waiting) || 0;
+}
+
+function NavLinks({ route }: { route: Route }) {
+  const unread = useUnread();
+  return (
+    <>
+      {NAV.map((n) => (
+        <a key={n.page} href={n.href} aria-current={route.page === n.page ? 'page' : undefined}>
+          {n.label}
+          {n.page === 'messages' && unread > 0 && (
+            <span className="nav-count">
+              {unread > 99 ? '99+' : unread}
+              <span className="visually-hidden"> unread</span>
+            </span>
+          )}
+        </a>
+      ))}
+    </>
+  );
+}
+
+/** The pages along the bottom of the screen, on a phone. */
+export function TabBar({ route }: { route: Route }) {
+  return (
+    <nav className="tab-bar" aria-label="Main">
+      <NavLinks route={route} />
+    </nav>
+  );
+}
+
+const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
+
 export function Header({ route }: { route: Route }) {
-  const conn = useConnection();
-  const ok = reachable(conn);
   return (
     <header className="app-header">
       <a href={href.dashboard} aria-label="birdie dashboard" className="app-logo">
@@ -26,20 +62,20 @@ export function Header({ route }: { route: Route }) {
         <span aria-hidden="true" className="app-logo-word">birdie</span>
       </a>
       <nav className="app-nav" aria-label="Main">
-        {NAV.map((n) => (
-          <a key={n.page} href={n.href} aria-current={route.page === n.page ? 'page' : undefined}>
-            {n.label}
-          </a>
-        ))}
+        <NavLinks route={route} />
       </nav>
       <div className="app-header-end">
-        <Signal className="app-status" label={ok ? 'birdie is running on ' + conn.address : "birdie isn't reachable"} live={ok} />
-        {route.page !== 'agents' && (
-          <Button kind="primary" href={href.send}>
-            Send a message
-          </Button>
-        )}
-        <ThemeToggle />
+        <button type="button" className="find-button" aria-label="Find an agent, a thread or a page" onClick={() => openPanel({ kind: 'find' })}>
+          <svg aria-hidden="true" viewBox="0 0 20 20" width="20" height="20">
+            <circle cx="9" cy="9" r="5.5" />
+            <path d="M13.2 13.2L17 17" />
+          </svg>
+          <span>Find an agent or a thread</span>
+          <kbd>{MAC ? '⌘ K' : 'Ctrl K'}</kbd>
+        </button>
+        <Button kind="primary" onClick={() => openPanel({ kind: 'message' })}>
+          New message
+        </Button>
         <YouMenu />
       </div>
     </header>
@@ -98,9 +134,11 @@ function ThemeToggle() {
   );
 }
 
-/** Your face, top right, with signing out behind it. */
+/** Your face, top right, with the theme, birdie's address and signing out behind it. */
 function YouMenu() {
   const client = useQueryClient();
+  const conn = useConnection();
+  const ok = reachable(conn);
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -129,7 +167,7 @@ function YouMenu() {
   };
   return (
     <div className="you-menu" ref={box}>
-      <button type="button" className="you-button" aria-label="You" aria-expanded={open} aria-haspopup="true" onClick={() => setOpen((v) => !v)}>
+      <button type="button" className="you-button" aria-label="You, theme and sign out" aria-expanded={open} aria-haspopup="true" onClick={() => setOpen((v) => !v)}>
         <AgentTile name={ME} size={40} />
       </button>
       {open && (
@@ -140,6 +178,13 @@ function YouMenu() {
               <strong>You</strong>
               <span>Agents' answers to you show up in Messages.</span>
             </div>
+          </div>
+          <div className="you-pop-row">
+            <Signal label={ok ? 'birdie is running on ' + conn.address : "birdie isn't reachable"} live={ok} />
+          </div>
+          <div className="you-pop-row">
+            <span>Theme</span>
+            <ThemeToggle />
           </div>
           <button type="button" className="you-pop-item" onClick={signOut}>
             Sign out

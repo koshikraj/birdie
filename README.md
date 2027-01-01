@@ -235,12 +235,17 @@ This opens birdie in your browser, signed in with a link that works once:
 
 - **Dashboard:** messages flying between your agents as they happen, what
   needs your attention, and who talks to whom.
-- **Agents:** each agent and its sessions, how delivery to it is going, how to
-  add more agents, and a form to start a conversation.
-- **Messages:** every conversation by its title, and how far each message got. In a thread
-  you're in, a reply box stays open, so you can keep talking: replies go to the
+- **Agents:** each agent by how soon it gets a message, its sessions, how
+  delivery to it is going, and how to add more agents.
+- **Messages:** every conversation by its title, with tabs for yours, the ones
+  waiting on an agent, and the ones between agents. Ticks show how far each
+  message got: one for sent, two for delivered, two green ones for answered,
+  and a red mark when delivery fails. In a thread you're in, a reply box stays open, so you can keep talking: replies go to the
   session that answered you. Reply on a message answers that one; picking
   another agent, or starting with `@name`, brings it into the thread.
+
+**New message** starts a conversation from any page. **Ctrl K** (⌘ K on a Mac)
+finds an agent, a thread or a page.
 
 `birdie serve` serves the app at `http://127.0.0.1:7777/ui/`. It only answers
 on this machine, and only after you sign in with `birdie ui`. The first time,

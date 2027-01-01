@@ -229,12 +229,33 @@ func TestSendShowsUpEverywhere(t *testing.T) {
 	if _, err := r.b.Send(ctx, "bob", bus.SendInput{InReplyTo: sent.ID, Content: "hi back"}); err != nil {
 		t.Fatal(err)
 	}
+	unread := func() int {
+		t.Helper()
+		var list struct {
+			Threads []struct {
+				ID     string
+				LastTo string `json:"last_to"`
+				Unread int
+			}
+		}
+		decode(t, r.do("GET", "/ui/api/threads", "", nil), &list)
+		if len(list.Threads) != 1 || list.Threads[0].ID != sent.ThreadID || list.Threads[0].LastTo != webui.Me {
+			t.Fatalf("threads = %+v", list)
+		}
+		return list.Threads[0].Unread
+	}
+	if n := unread(); n != 1 {
+		t.Fatalf("unread before opening the thread = %d", n)
+	}
 	var withAnswer struct {
 		Messages []struct{ To, Status string }
 	}
 	decode(t, r.do("GET", "/ui/api/threads/"+sent.ThreadID, "", nil), &withAnswer)
 	if n := len(withAnswer.Messages); n != 2 || withAnswer.Messages[1].To != webui.Me || withAnswer.Messages[1].Status != bus.StatusDelivered {
 		t.Fatalf("answer = %+v", withAnswer.Messages)
+	}
+	if n := unread(); n != 0 {
+		t.Fatalf("unread after opening the thread = %d", n)
 	}
 	if resp := r.do("GET", "/ui/api/threads/nope", "", nil); resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("unknown thread: %s", resp.Status)

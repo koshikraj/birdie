@@ -115,11 +115,15 @@ export interface ThreadSummary {
   count: number;
   last_at: string;
   last_from: string;
+  last_to: string;
+  /** The start of the last message, at most 300 characters. */
   last_text: string;
   /** The last message's status. */
   status: MessageStatus;
   /** True when a message in it is retrying or failed. */
   problem: boolean;
+  /** Messages to you that you haven't opened yet. Opening the thread clears them. */
+  unread: number;
 }
 
 /** GET /ui/api/threads?limit=N */

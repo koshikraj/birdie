@@ -33,7 +33,7 @@ func TestWebAppQueries(t *testing.T) {
 		t.Fatalf("recent = %+v, %v", recent, err)
 	}
 
-	threads, err := st.RecentThreads(ctx, 10)
+	threads, err := st.RecentThreads(ctx, "alice", 10)
 	if err != nil || len(threads) != 3 {
 		t.Fatalf("threads = %+v, %v", threads, err)
 	}
@@ -47,6 +47,11 @@ func TestWebAppQueries(t *testing.T) {
 	}
 	if t1 := threads[byID["t1"]]; t1.Problem || t1.Last.ID != "m2" || len(t1.Participants) != 2 {
 		t.Fatalf("t1 = %+v", t1)
+	}
+
+	// m2 and m3 went to alice, and neither has reached her.
+	if t0, t1 := threads[byID["t0"]], threads[byID["t1"]]; t0.Unread != 0 || t1.Unread != 1 || t2.Unread != 1 {
+		t.Fatalf("unread = %d, %d, %d", t0.Unread, t1.Unread, t2.Unread)
 	}
 
 	pairs, err := st.PairsSince(ctx, now.Add(-time.Hour))

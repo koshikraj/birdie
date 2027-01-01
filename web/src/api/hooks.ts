@@ -40,7 +40,7 @@ export function useRecentMessages() {
 }
 
 export function useThreads() {
-  return useQuery({ queryKey: keys.threads, queryFn: () => api.threads(30), refetchInterval: 30000 });
+  return useQuery({ queryKey: keys.threads, queryFn: () => api.threads(200), refetchInterval: 30000 });
 }
 
 export function useThread(id: string | undefined) {
